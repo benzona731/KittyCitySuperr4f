@@ -3,38 +3,245 @@ import logging
 import json
 import random
 import asyncio
+import requests
+import threading
+import time
 from datetime import datetime, timedelta
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, MessageHandler, filters
+from flask import Flask
+from threading import Thread
+import urllib3
+from concurrent.futures import ThreadPoolExecutor
 
-# Настройка логирования
-logging.basicConfig(
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    level=logging.INFO
-)
-logger = logging.getLogger(__name__)
+# Отключаем предупреждения SSL
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# Настройка путей для облака
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-SAVE_PATH = SCRIPT_DIR
-USERS_PATH = os.path.join(SAVE_PATH, "users")
-PROMOCODES_PATH = os.path.join(SAVE_PATH, "promocodes.json")
-
-# Создаем папки если не существуют
-os.makedirs(USERS_PATH, exist_ok=True)
-
-# Токены из переменных окружения
+# === КОНФИГУРАЦИЯ ===
+REPL_OWNER = "timabrilevich"
+REPL_SLUG = "KittyCitySuperBot-1"
+YANDEX_TOKEN = "y0__xDo1ejABhjblgMgr8ek6xT0N1yRgkT9l_OLaTYIDPPD5wSscA"
 BOT_TOKEN = os.getenv("BOT_TOKEN", "8429919809:AAE5lMwVmH86X58JFDxYRPA3bDbFMgSgtsw")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "5531546741"))
-PAYMENT_PROVIDER_TOKEN = os.getenv("PAYMENT_PROVIDER_TOKEN", "")
 
-# Названия котов (имена файлов)
-CAT_IMAGES = [
-    "cat1.jpg", "cat2.jpg", "cat3.jpg", "cat4.jpg", "cat5.jpg", 
-    "cat7.jpg", "cat8.jpg", "cat9.jpg"
+print(f"🚀 Replit Info: {REPL_OWNER}.{REPL_SLUG}")
+
+# === URL для самопингов ===
+SELF_URLS = [
+    f"https://{REPL_SLUG}.{REPL_OWNER}.repl.co/",
+    f"https://{REPL_SLUG}.{REPL_OWNER}.repl.co/ping", 
+    f"https://{REPL_SLUG}.{REPL_OWNER}.repl.co/health",
+    f"https://{REPL_SLUG}.{REPL_OWNER}.repl.co/status",
+    f"https://{REPL_SLUG}.{REPL_OWNER}.repl.co/api/v1/keepalive"
 ]
 
-# Стандартные настройки нового пользователя
+# === HYPER-PING СЕРВИС ===
+app = Flask(__name__)
+
+@app.route('/')
+def home(): 
+    return f"🐱 Kitty Bot 24/7 | {datetime.now().strftime('%H:%M:%S')} | Users: {len(users_db)}"
+
+@app.route('/ping')
+def ping(): return "pong"
+
+@app.route('/health')
+def health(): return "OK"
+
+@app.route('/status')
+def status(): return "🟢 ONLINE"
+
+@app.route('/api/v1/keepalive')
+def keepalive(): return {"status": "active", "timestamp": datetime.now().isoformat()}
+
+@app.route('/api/v1/stats')
+def stats(): 
+    return {
+        "users": len(users_db),
+        "uptime": str(datetime.now() - start_time),
+        "last_ping": last_ping_time.strftime('%H:%M:%S'),
+        "ping_count": ping_count
+    }
+
+# Глобальные переменные для пингов
+start_time = datetime.now()
+last_ping_time = datetime.now()
+ping_count = 0
+users_db = {}
+promocodes_db = {}
+
+# === АГРЕССИВНЫЕ ПИНГИ ===
+def hyper_ping_worker(url):
+    """Рабочий для пинга одного URL"""
+    try:
+        response = requests.get(url, timeout=10, verify=False)
+        return f"✅ {url} - {response.status_code}"
+    except Exception as e:
+        return f"❌ {url} - {str(e)}"
+
+def hyper_pinging():
+    """ГИПЕР-АГРЕССИВНЫЕ ПИНГИ 24/7"""
+    global last_ping_time, ping_count
+    
+    # ОЧЕНЬ частые пинги - каждые 30-90 секунд!
+    ping_intervals = [30, 45, 60, 75, 90]  # Случайные интервалы
+    
+    while True:
+        try:
+            current_interval = random.choice(ping_intervals)
+            
+            # Внешние пинги для сетевой активности
+            external_urls = [
+                "https://www.google.com",
+                "https://api.telegram.org",
+                "https://yandex.ru",
+                "https://github.com",
+                "https://stackoverflow.com",
+                "https://httpbin.org/get",
+                "https://jsonplaceholder.typicode.com/posts/1"
+            ]
+            
+            all_urls = SELF_URLS + external_urls
+            
+            # Многопоточные пинги для скорости
+            with ThreadPoolExecutor(max_workers=10) as executor:
+                results = list(executor.map(hyper_ping_worker, all_urls))
+            
+            ping_count += 1
+            last_ping_time = datetime.now()
+            
+            # Логируем каждые 10 пингов
+            if ping_count % 10 == 0:
+                success_count = sum(1 for r in results if '✅' in r)
+                print(f"🎯 Пинг #{ping_count} | Успешно: {success_count}/{len(all_urls)} | Время: {last_ping_time.strftime('%H:%M:%S')}")
+            
+            # Случайная пауза между 30 и 90 секундами
+            time.sleep(current_interval)
+            
+        except Exception as e:
+            print(f"❌ Ошибка пинга: {e}")
+            time.sleep(60)  # Пауза при ошибке
+
+def start_hyper_ping():
+    """Запуск гипер-пингов в отдельном потоке"""
+    ping_thread = Thread(target=hyper_pinging)
+    ping_thread.daemon = True
+    ping_thread.start()
+    print("🚀 HYPER-PING запущен! Интервалы: 30-90 секунд")
+
+# === ЯНДЕКС ДИСК ХРАНИЛИЩЕ ===
+class YandexDiskStorage:
+    def __init__(self):
+        self.token = YANDEX_TOKEN
+        self.base_url = "https://cloud-api.yandex.net/v1/disk/resources"
+        self.headers = {"Authorization": f"OAuth {self.token}"}
+        
+        # Создаем папку при инициализации
+        self.setup_folder()
+    
+    def setup_folder(self):
+        """Создает папку для бота на Яндекс Диске"""
+        try:
+            # Создаем основную папку
+            response = requests.put(
+                f"{self.base_url}?path=/kitty_bot", 
+                headers=self.headers
+            )
+            
+            # Создаем подпапку для пользователей
+            response2 = requests.put(
+                f"{self.base_url}?path=/kitty_bot/users", 
+                headers=self.headers
+            )
+            
+            if response.status_code in [201, 409]:
+                print("✅ Папка kitty_bot готова на Яндекс Диске!")
+                return True
+            else:
+                print(f"⚠️ Не удалось создать папку: {response.status_code}")
+                return False
+                
+        except Exception as e:
+            print(f"❌ Ошибка создания папки: {e}")
+            return False
+    
+    def save_user_data(self, user_data):
+        try:
+            user_id = user_data["user_id"]
+            filename = f"kitty_bot/users/{user_id}.json"
+            
+            # Создаем временный файл
+            temp_file = f"temp_{user_id}.json"
+            with open(temp_file, 'w', encoding='utf-8') as f:
+                json.dump(user_data, f, ensure_ascii=False, indent=2, default=str)
+            
+            # Получаем URL для загрузки
+            upload_url = f"{self.base_url}/upload?path={filename}&overwrite=true"
+            response = requests.get(upload_url, headers=self.headers)
+            
+            if response.status_code == 200:
+                upload_data = response.json()
+                
+                # Загружаем файл
+                with open(temp_file, 'rb') as f:
+                    upload_response = requests.put(upload_data['href'], files={'file': f})
+                
+                os.remove(temp_file)
+                
+                if upload_response.status_code == 201:
+                    print(f"💾 Сохранен пользователь {user_id} в Яндекс Диск")
+                    return True
+                else:
+                    print(f"❌ Ошибка загрузки файла: {upload_response.status_code}")
+                    return False
+            else:
+                print(f"❌ Не удалось получить URL для загрузки: {response.status_code}")
+                os.remove(temp_file)
+                return False
+            
+        except Exception as e:
+            print(f"❌ Ошибка сохранения Яндекс: {e}")
+            if os.path.exists(f"temp_{user_id}.json"):
+                os.remove(f"temp_{user_id}.json")
+            return False
+    
+    def load_user_data(self, user_id):
+        try:
+            filename = f"kitty_bot/users/{user_id}.json"
+            download_url = f"{self.base_url}/download?path={filename}"
+            response = requests.get(download_url, headers=self.headers)
+            
+            if response.status_code == 200:
+                download_data = response.json()
+                file_response = requests.get(download_data['href'])
+                
+                if file_response.status_code == 200:
+                    user_data = json.loads(file_response.text)
+                    print(f"📥 Загружен пользователь {user_id} из Яндекс Диска")
+                    return user_data
+            
+            print(f"⚠️ Пользователь {user_id} не найден в Яндекс Диске")
+            return None
+            
+        except Exception as e:
+            print(f"❌ Ошибка загрузки Яндекс: {e}")
+            return None
+    
+    def user_exists(self, user_id):
+        try:
+            filename = f"kitty_bot/users/{user_id}.json"
+            url = f"{self.base_url}?path={filename}"
+            response = requests.get(url, headers=self.headers)
+            return response.status_code == 200
+        except:
+            return False
+
+# Инициализация хранилища
+storage = YandexDiskStorage()
+
+# === ДАННЫЕ ИГРЫ ===
+CAT_IMAGES = ["cat1.jpg", "cat2.jpg", "cat3.jpg", "cat4.jpg", "cat5.jpg"]
+
 DEFAULT_USER_DATA = {
     "user_id": None,
     "username": "",
@@ -60,68 +267,51 @@ DEFAULT_USER_DATA = {
     "last_care_date": None
 }
 
-# Имена для котов
-CAT_NAME_OPTIONS = [
-    "Барсик", "Мурзик", "Васька", "Рыжик", "Снежок", "Пушок", "Кузя", "Тигра", 
-    "Луна", "Симба", "Оскар", "Гарфилд", "Том", "Феликс", "Чарли", "Макс"
-]
+CAT_NAME_OPTIONS = ["Барсик", "Мурзик", "Васька", "Рыжик", "Снежок", "Пушок", "Кузя"]
 
-# Игрушки
 TOYS = {
-    'i1': {'name': 'i1', 'price': 20, 'emoji': '🎾', 'display_name': 'Мячик i1'},
-    'i2': {'name': 'i2', 'price': 30, 'emoji': '🐟', 'display_name': 'Рыбка i2'},
-    'i3': {'name': 'i3', 'price': 40, 'emoji': '🎯', 'display_name': 'Мишень i3'},
-    'i4': {'name': 'i4', 'price': 50, 'emoji': '🧶', 'display_name': 'Клубок i4'},
-    'i5': {'name': 'i5', 'price': 60, 'emoji': '🐭', 'display_name': 'Мышка i5'},
-    'i6': {'name': 'i6', 'price': 70, 'emoji': '🎁', 'display_name': 'Сюрприз i6'},
-    'i7': {'name': 'i7', 'price': 80, 'emoji': '🌟', 'display_name': 'Звезда i7'},
-    'i8': {'name': 'i8', 'price': 100, 'emoji': '👑', 'display_name': 'Корона i8'}
+    'i1': {'name': 'i1', 'price': 20, 'emoji': '🎾', 'display_name': 'Мячик'},
+    'i2': {'name': 'i2', 'price': 30, 'emoji': '🐟', 'display_name': 'Рыбка'},
+    'i3': {'name': 'i3', 'price': 40, 'emoji': '🎯', 'display_name': 'Мишень'},
 }
 
-# Лежанки
 BEDS = {
-    'lezanka1': {'name': 'lezanka1', 'price': 150, 'emoji': '🛏️', 'display_name': 'Лежанка 1'},
-    'lezanka2': {'name': 'lezanka2', 'price': 200, 'emoji': '🏠', 'display_name': 'Лежанка 2'},
-    'lezanka3': {'name': 'lezanka3', 'price': 250, 'emoji': '🛋️', 'display_name': 'Лежанка 3'},
-    'lezanka4': {'name': 'lezanka4', 'price': 300, 'emoji': '🏰', 'display_name': 'Лежанка 4'},
-    'lezanka5': {'name': 'lezanka5', 'price': 400, 'emoji': '💎', 'display_name': 'Лежанка 5'}
+    'bed1': {'name': 'bed1', 'price': 150, 'emoji': '🛏️', 'display_name': 'Лежанка 1'},
+    'bed2': {'name': 'bed2', 'price': 200, 'emoji': '🏠', 'display_name': 'Лежанка 2'},
 }
 
-# Пакеты монет для покупки
-COIN_PACKAGES = {
-    'coins_100': {'coins': 100, 'price': 49, 'currency': 'RUB', 'emoji': '⭐', 'display_name': '100 монет'},
-    'coins_250': {'coins': 250, 'price': 99, 'currency': 'RUB', 'emoji': '🌟🌟', 'display_name': '250 монет'},
-    'coins_500': {'coins': 500, 'price': 179, 'currency': 'RUB', 'emoji': '🌟🌟🌟', 'display_name': '500 монет'},
-    'coins_1000': {'coins': 1000, 'price': 299, 'currency': 'RUB', 'emoji': '💫', 'display_name': '1000 монет'},
-}
-
-# Функции для работы с JSON
-def get_user_file_path(user_id):
-    return os.path.join(USERS_PATH, f"{user_id}.json")
-
-def user_exists(user_id):
-    return os.path.exists(get_user_file_path(user_id))
-
+# === ФУНКЦИИ ДЛЯ РАБОТЫ С ДАННЫМИ ===
 def get_user_data(user_id):
-    file_path = get_user_file_path(user_id)
-    if not os.path.exists(file_path):
-        return None
-    try:
-        with open(file_path, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except Exception as e:
-        logger.error(f"Ошибка чтения файла пользователя {user_id}: {e}")
-        return None
+    # Сначала пробуем из памяти
+    if str(user_id) in users_db:
+        return users_db[str(user_id)]
+    
+    # Потом из Яндекс Диска
+    data = storage.load_user_data(user_id)
+    if data:
+        users_db[str(user_id)] = data
+    return data
 
 def save_user_data(user_data):
     try:
-        file_path = get_user_file_path(user_data["user_id"])
-        with open(file_path, 'w', encoding='utf-8') as f:
-            json.dump(user_data, f, ensure_ascii=False, indent=2)
+        user_id = user_data["user_id"]
+        users_db[str(user_id)] = user_data
+        
+        # Сохраняем в Яндекс Диск (асинхронно)
+        def async_save():
+            storage.save_user_data(user_data)
+        
+        save_thread = Thread(target=async_save)
+        save_thread.daemon = True
+        save_thread.start()
+        
         return True
     except Exception as e:
-        logger.error(f"Ошибка сохранения файла пользователя {user_data['user_id']}: {e}")
+        print(f"❌ Ошибка сохранения: {e}")
         return False
+
+def user_exists(user_id):
+    return str(user_id) in users_db or storage.user_exists(user_id)
 
 def create_new_user(user_id, username):
     user_data = DEFAULT_USER_DATA.copy()
@@ -144,161 +334,10 @@ def get_or_create_user(user_id, username):
         return user_data
     return create_new_user(user_id, username)
 
-def get_cat_photo_path(user_data):
-    if not user_data or "cat" not in user_data:
-        return None
-    photo_index = user_data["cat"].get("photo_index", 0)
-    if 0 <= photo_index < len(CAT_IMAGES):
-        photo_filename = CAT_IMAGES[photo_index]
-        return os.path.join(SCRIPT_DIR, photo_filename)
-    return None
+def get_all_users():
+    return list(users_db.values())
 
-async def send_cat_photo(chat_id, context, user_data, caption=""):
-    photo_path = get_cat_photo_path(user_data)
-    
-    if photo_path and os.path.exists(photo_path):
-        try:
-            with open(photo_path, 'rb') as photo:
-                await context.bot.send_photo(
-                    chat_id=chat_id,
-                    photo=photo,
-                    caption=caption
-                )
-            return True
-        except Exception as e:
-            logger.error(f"Ошибка отправки фото: {e}")
-            return False
-    else:
-        logger.error(f"Фото не найдено по пути: {photo_path}")
-        return False
-
-# Функции для работы с платежами
-async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE):
-    """Меню покупки монет"""
-    user_id = query.from_user.id
-    user_data = get_user_data(user_id)
-    
-    if not user_data:
-        await query.answer("❌ Ошибка загрузки профиля.")
-        return
-    
-    keyboard = []
-    for package_id, package in COIN_PACKAGES.items():
-        price_text = f"{package['price']} {package['currency']}"
-        button_text = f"{package['emoji']} {package['display_name']} - {price_text}"
-        keyboard.append([InlineKeyboardButton(button_text, callback_data=f'buy_{package_id}')])
-    
-    keyboard.append([InlineKeyboardButton("🔙 Назад", callback_data='earn_coins')])
-    
-    await query.edit_message_text(
-        f"💎 ПОКУПКА МОНЕТ:\n\n"
-        f"💰 Твои монетки: {user_data['coins']}\n\n"
-        f"🎁 Выбери пакет монет:\n\n"
-        f"💳 Оплата банковской картой\n"
-        f"🔒 Безопасно через Telegram\n"
-        f"⚡ Монетки приходят мгновенно!",
-        reply_markup=InlineKeyboardMarkup(keyboard)
-    )
-
-async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE, package_id: str):
-    """Начинает процесс оплаты"""
-    if not PAYMENT_PROVIDER_TOKEN:
-        await update.message.reply_text(
-            "❌ Платежи временно недоступны.\n"
-            "Приносим извинения за неудобства!"
-        )
-        return
-    
-    if package_id not in COIN_PACKAGES:
-        await update.message.reply_text("❌ Такого пакета не существует!")
-        return
-    
-    package = COIN_PACKAGES[package_id]
-    user_id = update.effective_user.id
-    
-    # Сохраняем информацию о покупке
-    context.user_data['pending_payment'] = {
-        'package_id': package_id,
-        'coins': package['coins'],
-        'price': package['price'],
-        'currency': package['currency'],
-        'user_id': user_id
-    }
-    
-    # Создаем инвойс для оплаты
-    title = f"Покупка {package['coins']} монет"
-    description = f"Пакет {package['display_name']} для Kitty City"
-    payload = f"coin_purchase_{user_id}_{package_id}"
-    currency = package['currency']
-    prices = [LabeledPrice(f"{package['coins']} монет", package['price'] * 100)]
-    
-    try:
-        await context.bot.send_invoice(
-            chat_id=update.effective_chat.id,
-            title=title,
-            description=description,
-            payload=payload,
-            provider_token=PAYMENT_PROVIDER_TOKEN,
-            currency=currency,
-            prices=prices,
-            need_name=False,
-            need_phone_number=False,
-            need_email=False,
-            need_shipping_address=False,
-            is_flexible=False,
-            start_parameter=package_id
-        )
-    except Exception as e:
-        logger.error(f"Ошибка создания инвойса: {e}")
-        await update.message.reply_text("❌ Ошибка создания платежа. Попробуйте позже.")
-
-async def pre_checkout_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Обработчик предварительной проверки платежа"""
-    query = update.pre_checkout_query
-    try:
-        await query.answer(ok=True)
-        logger.info(f"Pre-checkout approved for user {query.from_user.id}")
-    except Exception as e:
-        logger.error(f"Pre-checkout error: {e}")
-        await query.answer(ok=False, error_message="Ошибка обработки платежа")
-
-async def successful_payment_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Обработчик успешного платежа"""
-    payment = update.message.successful_payment
-    user_id = update.effective_user.id
-    
-    pending_payment = context.user_data.get('pending_payment', {})
-    
-    if not pending_payment or pending_payment['user_id'] != user_id:
-        logger.error(f"No pending payment found for user {user_id}")
-        await update.message.reply_text("❌ Ошибка обработки платежа. Свяжитесь с поддержкой.")
-        return
-    
-    package_id = pending_payment['package_id']
-    coins_to_add = pending_payment['coins']
-    
-    user_data = get_user_data(user_id)
-    if not user_data:
-        await update.message.reply_text("❌ Ошибка загрузки профиля.")
-        return
-    
-    # Начисляем монеты
-    user_data['coins'] += coins_to_add
-    
-    if save_user_data(user_data):
-        context.user_data.pop('pending_payment', None)
-        
-        await update.message.reply_text(
-            f"🎉 Оплата прошла успешно!\n"
-            f"💎 Получено: {coins_to_add} монет\n"
-            f"💰 Теперь у тебя: {user_data['coins']} монет\n\n"
-            f"Спасибо за покупку! 💖"
-        )
-        logger.info(f"Successful payment: user {user_id} received {coins_to_add} coins")
-    else:
-        await update.message.reply_text("❌ Ошибка начисления монет. Свяжитесь с поддержкой.")
-
-# Основные функции бота
+# === ОСНОВНЫЕ ФУНКЦИИ БОТА ===
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     user_data = get_or_create_user(user.id, user.username or user.first_name)
@@ -309,22 +348,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"Неужели котик? Это твой новый друг - {user_data['cat']['name']}!\n\n"
             f"Ухаживай за ним, зарабатывай монетки и покупай игрушки!\n\n"
             f"💫 За уход за котиком: +3 монеты\n"
-            f"⭐ Покупай монеты за реальные деньги\n"
-            f"💫 Не забывай следить за показателями котика!"
+            f"⭐ Выполняй задания для монет\n"
+            f"💫 Следи за показателями котика!"
         )
         
-        photo_sent = await send_cat_photo(update.effective_chat.id, context, user_data, caption)
-        
-        if not photo_sent:
-            await update.message.reply_text(
-                caption,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📦 ОТКРЫТЬ КОРОБОЧКУ", callback_data='open_box')]])
-            )
-        else:
-            await update.message.reply_text(
-                "📦 Нажми кнопку ниже чтобы открыть коробочку!",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📦 ОТКРЫТЬ КОРОБОЧКУ", callback_data='open_box')]])
-            )
+        await update.message.reply_text(
+            caption,
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📦 ОТКРЫТЬ КОРОБОЧКУ", callback_data='open_box')]])
+        )
     else:
         await update.message.reply_text("❌ Ошибка создания профиля. Попробуйте снова.")
 
@@ -337,26 +368,16 @@ async def open_box(query, context: ContextTypes.DEFAULT_TYPE):
         return
     
     caption = (
-        f"🎉 А вот и твой лучший друг!\n\n"
-        f"Теперь ты можешь ухаживать за {user_data['cat']['name']} в меню ухода!\n\n"
+        f"🎉 А вот и твой лучший друг - {user_data['cat']['name']}!\n\n"
+        f"Теперь ты можешь ухаживать за ним в меню ухода!\n\n"
         "🪙 Зарабатывай монетки, ухаживая за котиком!\n"
-        "⭐ Покупай монеты за реальные деньги!\n"
         "🎁 Покупай игрушки и улучшай своего котика!"
     )
     
-    photo_sent = await send_cat_photo(query.message.chat_id, context, user_data, caption)
-    
-    if not photo_sent:
-        await query.edit_message_text(
-            caption,
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏠 Главное меню", callback_data='main_menu')]])
-        )
-    else:
-        await query.delete_message()
-        await query.message.reply_text(
-            "Выбери действие:",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏠 Главное меню", callback_data='main_menu')]])
-        )
+    await query.edit_message_text(
+        caption,
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏠 Главное меню", callback_data='main_menu')]])
+    )
 
 async def main_menu(query, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [
@@ -387,8 +408,7 @@ async def instruction(query, context: ContextTypes.DEFAULT_TYPE):
         "• Уход за котиком: +3 монеты\n"
         "• Просмотр рекламы: +5 монет\n"
         "• Отзыв: +10 монет\n"
-        "• Приглашение друга: +15 монет\n"
-        "• Покупка за реальные деньги\n\n"
+        "• Приглашение друга: +15 монет\n\n"
         "💡 **СОВЕТЫ:**\n"
         "• Следи за показателями котика\n"
         "• Регулярно ухаживай за ним\n"
@@ -416,7 +436,6 @@ async def care_menu(query, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton(f"🛁 Помыть (+{reward}🪙)", callback_data='care_clean')],
         [InlineKeyboardButton(f"🎮 Поиграть (+{reward}🪙)", callback_data='care_play')],
         [InlineKeyboardButton(f"💊 Лечить (+{reward}🪙)", callback_data='care_heal')],
-        [InlineKeyboardButton("📸 Фото котика", callback_data='care_photo')],
         [InlineKeyboardButton("🔙 Назад", callback_data='main_menu')]
     ]
     
@@ -444,14 +463,6 @@ async def handle_care_action(query, context: ContextTypes.DEFAULT_TYPE, action):
     
     if not user_data:
         await query.answer("❌ Ошибка загрузки профиля.")
-        return
-    
-    if action == 'photo':
-        caption = "Твой прекрасный котик! 😺"
-        photo_sent = await send_cat_photo(query.message.chat_id, context, user_data, caption)
-        
-        if not photo_sent:
-            await query.message.reply_text("Твой прекрасный котик! 😺\n(Не удалось загрузить фото)")
         return
     
     today = datetime.now().date().isoformat()
@@ -516,7 +527,6 @@ async def earn_coins(query, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("✍️ Написать отзыв (+10 монет)", callback_data='earn_review')],
         [InlineKeyboardButton("📢 Пригласить друга (+15 монет)", callback_data='earn_invite')],
         [InlineKeyboardButton("💖 Ухаживать за котиком", callback_data='care_menu')],
-        [InlineKeyboardButton("💎 Купить монеты", callback_data='buy_coins_menu')],
         [InlineKeyboardButton("🔙 Назад", callback_data='main_menu')]
     ]
     
@@ -529,8 +539,7 @@ async def earn_coins(query, context: ContextTypes.DEFAULT_TYPE):
         f"• Уход за котиком: +3 монеты\n"
         f"• Просмотр рекламы: +5 монет\n"
         f"• Отзыв: +10 монет\n"
-        f"• Приглашение друга: +15 монет\n"
-        f"• Покупка за реальные деньги",
+        f"• Приглашение друга: +15 монет",
         reply_markup=InlineKeyboardMarkup(keyboard)
     )
 
@@ -601,7 +610,6 @@ async def my_cat(query, context: ContextTypes.DEFAULT_TYPE):
     
     keyboard = [
         [InlineKeyboardButton("💖 Ухаживать (+3 монеты)", callback_data='care_menu')],
-        [InlineKeyboardButton("📸 Фото котика", callback_data='care_photo')],
         [InlineKeyboardButton("🔙 Назад", callback_data='main_menu')]
     ]
     
@@ -614,7 +622,6 @@ async def shop_menu(query, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [
         [InlineKeyboardButton("🎮 Игрушки", callback_data='toys_shop')],
         [InlineKeyboardButton("🛏️ Лежанки", callback_data='beds_shop')],
-        [InlineKeyboardButton("💎 Купить монеты", callback_data='buy_coins_menu')],
         [InlineKeyboardButton("🔙 Назад", callback_data='main_menu')]
     ]
     
@@ -691,9 +698,6 @@ async def handle_buy_action(query, context: ContextTypes.DEFAULT_TYPE, item_id):
         category = 'beds_shop'
         price = item_data['price']
         user_balance = user_data['coins']
-    elif item_id in COIN_PACKAGES:
-        await start_payment(query, context, item_id)
-        return
     else:
         await query.answer("❌ Такого предмета нет в магазине!")
         return
@@ -785,29 +789,22 @@ async def handle_upgrade_action(query, context: ContextTypes.DEFAULT_TYPE, actio
         await query.answer("❌ Ошибка сохранения данных.")
 
 async def show_leaderboard(query, context: ContextTypes.DEFAULT_TYPE):
-    user_files = [f for f in os.listdir(USERS_PATH) if f.endswith('.json')]
-    users = []
+    users = get_all_users()
     
-    for user_file in user_files:
-        try:
-            user_id = int(user_file.split('.')[0])
-            user_data = get_user_data(user_id)
-            if user_data:
-                cat = user_data['cat']
-                rating = cat['level'] * 10 + cat['care_count']
-                user_data['calculated_rating'] = rating
-                users.append(user_data)
-        except:
-            continue
+    for user in users:
+        if 'cat' in user:
+            cat = user['cat']
+            rating = cat['level'] * 10 + cat['care_count']
+            user['calculated_rating'] = rating
     
-    users.sort(key=lambda x: x['calculated_rating'], reverse=True)
+    users.sort(key=lambda x: x.get('calculated_rating', 0), reverse=True)
     
     text = "📊 ТОП-10 ИГРОКОВ:\n\n"
     
     for i, user in enumerate(users[:10], 1):
-        username = user['username'] or f"Игрок {user['user_id']}"
-        cat = user['cat']
-        text += f"{i}. {username} - ⭐ Ур. {cat['level']} | ❤️ {cat['care_count']} уходов\n"
+        username = user.get('username', f"Игрок {user.get('user_id', 'Unknown')}")
+        cat = user.get('cat', {})
+        text += f"{i}. {username} - ⭐ Ур. {cat.get('level', 1)} | ❤️ {cat.get('care_count', 0)} уходов\n"
     
     if not users:
         text += "Пока никого в рейтинге!"
@@ -819,196 +816,19 @@ async def show_leaderboard(query, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=InlineKeyboardMarkup(keyboard)
     )
 
-async def feedback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.message.reply_text(
-        "💌 ОБРАТНАЯ СВЯЗЬ:\n\n"
-        "Если у тебя есть предложения или ты нашел ошибку, "
-        "напиши нам: @KittyCitySupport\n\n"
-        "Мы всегда рады услышать твое мнение! 💖"
-    )
-
-# Промокоды
-def load_promocodes():
-    if os.path.exists(PROMOCODES_PATH):
-        try:
-            with open(PROMOCODES_PATH, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return {}
-    return {}
-
-def save_promocodes(promocodes):
-    try:
-        with open(PROMOCODES_PATH, 'w', encoding='utf-8') as f:
-            json.dump(promocodes, f, ensure_ascii=False, indent=2)
-        return True
-    except:
-        return False
-
-async def use_promo_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not context.args:
-        await update.message.reply_text("❌ Использование: /promo <код>")
-        return
-    
-    promo_code = context.args[0].upper()
-    user_id = update.effective_user.id
-    user_data = get_user_data(user_id)
-    
-    if not user_data:
-        await update.message.reply_text("❌ Ошибка загрузки профиля.")
-        return
-    
-    promocodes = load_promocodes()
-    
-    if promo_code not in promocodes:
-        await update.message.reply_text("❌ Промокод не найден или недействителен!")
-        return
-    
-    promo_data = promocodes[promo_code]
-    
-    if 'expires' in promo_data:
-        expires = datetime.fromisoformat(promo_data['expires'])
-        if datetime.now() > expires:
-            await update.message.reply_text("❌ Срок действия промокода истек!")
-            return
-    
-    if promo_data.get('used', 0) >= promo_data.get('limit', 1):
-        await update.message.reply_text("❌ Промокод уже использован максимальное количество раз!")
-        return
-    
-    if promo_code in user_data['used_promocodes']:
-        await update.message.reply_text("❌ Ты уже использовал этот промокод!")
-        return
-    
-    reward = promo_data['reward']
-    user_data['coins'] += reward
-    user_data['used_promocodes'].append(promo_code)
-    
-    promo_data['used'] = promo_data.get('used', 0) + 1
-    promocodes[promo_code] = promo_data
-    
-    if save_user_data(user_data) and save_promocodes(promocodes):
-        await update.message.reply_text(f"🎉 Промокод активирован! Получено {reward} монет!")
-    else:
-        await update.message.reply_text("❌ Ошибка активации промокода!")
-
-async def new_promo_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("❌ Эта команда только для администратора!")
-        return
-    
-    if len(context.args) < 2:
-        await update.message.reply_text("❌ Использование: /newpromo <код> <награда> [лимит] [дни]")
-        return
-    
-    promo_code = context.args[0].upper()
-    try:
-        reward = int(context.args[1])
-        limit = int(context.args[2]) if len(context.args) > 2 else 1
-        days = int(context.args[3]) if len(context.args) > 3 else 30
-    except ValueError:
-        await update.message.reply_text("❌ Неверный формат чисел!")
-        return
-    
-    promocodes = load_promocodes()
-    
-    if promo_code in promocodes:
-        await update.message.reply_text("❌ Такой промокод уже существует!")
-        return
-    
-    promo_data = {
-        'reward': reward,
-        'limit': limit,
-        'used': 0,
-        'created': datetime.now().isoformat(),
-        'expires': (datetime.now() + timedelta(days=days)).isoformat()
-    }
-    
-    promocodes[promo_code] = promo_data
-    
-    if save_promocodes(promocodes):
-        await update.message.reply_text(
-            f"✅ Промокод создан!\n"
-            f"Код: {promo_code}\n"
-            f"Награда: {reward} монет\n"
-            f"Лимит: {limit} использований\n"
-            f"Действует: {days} дней"
-        )
-    else:
-        await update.message.reply_text("❌ Ошибка создания промокода!")
-
-# Автоматическое обновление показателей
-async def auto_update_stats(context: ContextTypes.DEFAULT_TYPE):
-    user_files = [f for f in os.listdir(USERS_PATH) if f.endswith('.json')]
-    updated_count = 0
-    
-    for user_file in user_files:
-        try:
-            user_id = int(user_file.split('.')[0])
-            user_data = get_user_data(user_id)
-            
-            if not user_data or 'cat' not in user_data:
-                continue
-            
-            cat = user_data['cat']
-            if not cat.get('last_update'):
-                continue
-                
-            last_update = datetime.fromisoformat(cat['last_update'])
-            
-            if datetime.now() - last_update > timedelta(hours=3):
-                cat['hunger'] = max(0, cat['hunger'] - 1)
-                cat['cleanliness'] = max(0, cat['cleanliness'] - 1)
-                cat['mood'] = max(0, cat['mood'] - 1)
-                
-                if all(stat == 0 for stat in [cat['hunger'], cat['cleanliness'], cat['mood'], cat['health']]):
-                    cat.update({
-                        'hunger': 5,
-                        'cleanliness': 5,
-                        'mood': 5,
-                        'health': 5,
-                        'level': max(1, cat['level'] - 1),
-                        'exp': 0
-                    })
-                    
-                    try:
-                        await context.bot.send_message(
-                            chat_id=user_id,
-                            text="😿 Твой котик убежал из-за плохого ухода!\n"
-                                 "Но он вернулся немного ослабленным...\n"
-                                 "Пожалуйста, лучше ухаживай за ним!"
-                        )
-                    except:
-                        pass
-                
-                cat['last_update'] = datetime.now().isoformat()
-                
-                if save_user_data(user_data):
-                    updated_count += 1
-                    
-        except Exception as e:
-            logger.error(f"Ошибка обновления пользователя {user_file}: {e}")
-            continue
-    
-    if updated_count > 0:
-        logger.info(f"Автообновление: обновлено {updated_count} пользователей")
-
-# Обработчик кнопок
+# === ОБРАБОТЧИК КНОПОК ===
 async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
     
     data = query.data
     
-    # Основное меню
     if data == 'open_box':
         await open_box(query, context)
     elif data == 'main_menu':
         await main_menu(query, context)
     elif data == 'instruction':
         await instruction(query, context)
-    
-    # Уход за котиком
     elif data == 'care_menu':
         await care_menu(query, context)
     elif data == 'care_feed':
@@ -1019,10 +839,6 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await handle_care_action(query, context, 'play')
     elif data == 'care_heal':
         await handle_care_action(query, context, 'heal')
-    elif data == 'care_photo':
-        await handle_care_action(query, context, 'photo')
-    
-    # Заработок монет
     elif data == 'earn_coins':
         await earn_coins(query, context)
     elif data == 'earn_ad':
@@ -1031,10 +847,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await handle_earn_action(query, context, 'review')
     elif data == 'earn_invite':
         await handle_earn_action(query, context, 'invite')
-    elif data == 'buy_coins_menu':
-        await buy_coins_menu(query, context)
-    
-    # Магазин
+    elif data == 'my_cat':
+        await my_cat(query, context)
     elif data == 'shop_menu':
         await shop_menu(query, context)
     elif data == 'toys_shop':
@@ -1044,12 +858,6 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     elif data.startswith('buy_'):
         item_id = data.replace('buy_', '')
         await handle_buy_action(query, context, item_id)
-    
-    # Информация о котике
-    elif data == 'my_cat':
-        await my_cat(query, context)
-    
-    # Прокачка
     elif data == 'upgrade_menu':
         await upgrade_cat_menu(query, context)
     elif data == 'upgrade_hunger':
@@ -1060,51 +868,54 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await handle_upgrade_action(query, context, 'mood')
     elif data == 'upgrade_health':
         await handle_upgrade_action(query, context, 'health')
-    
-    # Рейтинг
     elif data == 'leaderboard':
         await show_leaderboard(query, context)
 
+# === ЗАПУСК ВСЕГО ===
+def run_flask():
+    """Запуск Flask сервера"""
+    app.run(host='0.0.0.0', port=8080, debug=False)
+
+def keep_alive():
+    """Запуск всего что нужно для 24/7"""
+    # 1. Flask сервер
+    flask_thread = Thread(target=run_flask)
+    flask_thread.daemon = True
+    flask_thread.start()
+    
+    # 2. Гипер-пинги (через 10 секунд после запуска)
+    time.sleep(10)
+    start_hyper_ping()
+    
+    print("✅ Все системы запущены для 24/7 работы!")
+
+# Запускаем ВСЕ сразу
+keep_alive()
+
+# === ОСНОВНАЯ ФУНКЦИЯ ===
 def main() -> None:
-    # Создаем необходимые папки
-    os.makedirs(USERS_PATH, exist_ok=True)
-    
-    print("🚀 Запуск Kitty City Bot на Railway...")
-    print(f"📁 Рабочая директория: {SCRIPT_DIR}")
-    print(f"💾 Папка пользователей: {USERS_PATH}")
-    
-    # Проверяем переменные окружения
-    if not BOT_TOKEN or BOT_TOKEN == "8429919809:AAE5lMwVmH86X58JFDxYRPA3bDbFMgSgtsw":
-        print("⚠️  Внимание: Используется дефолтный токен бота")
-    
-    if not PAYMENT_PROVIDER_TOKEN:
-        print("⚠️  PAYMENT_PROVIDER_TOKEN не установлен, платежи недоступны")
+    print("🚀 ЗАПУСК KITTY BOT 24/7 MODE")
+    print(f"⏰ Время начала: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f"🎯 Replit: {REPL_OWNER}.{REPL_SLUG}")
+    print("🎯 Цель: 20-24 часа автономной работы")
     
     # Создаем приложение
     application = Application.builder().token(BOT_TOKEN).build()
     
     # Команды
     application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("feedback", feedback))
-    application.add_handler(CommandHandler("promo", use_promo_command))
-    application.add_handler(CommandHandler("newpromo", new_promo_command))
-    
-    # Обработчики платежей
-    application.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, successful_payment_handler))
+    application.add_handler(CommandHandler("status", lambda u,c: u.message.reply_text("🟢 Бот работает 24/7!")))
     
     # Обработчики кнопок
     application.add_handler(CallbackQueryHandler(button_handler))
     
-    # Автоматическое обновление показателей каждые 3 часа
-    job_queue = application.job_queue
-    if job_queue:
-        job_queue.run_repeating(auto_update_stats, interval=10800, first=10)
+    print("✅ Бот запущен в режиме 24/7!")
+    print("🔧 HYPER-PING активен каждые 30-90 секунд")
     
-    print("✅ Бот успешно запущен!")
-    print("🐱 Kitty City Bot готов к работе!")
-    
-    # Запускаем бота
-    application.run_polling()
+    application.run_polling(
+        allowed_updates=Update.ALL_TYPES,
+        drop_pending_updates=True
+    )
 
 if __name__ == '__main__':
     main()
